@@ -4,6 +4,33 @@
 >
 > **数据性质声明**：本项目基于合成训练场景，访谈、缺陷记录与户型数据均为模拟，不代表真实授权、业务执行或客户验收。所有结论均为**待验证假设**。
 
+## 架构总览
+
+```mermaid
+flowchart TB
+    subgraph END["端 · 现场"]
+        A["现场验房员<br/>拍照 / 缺陷录入（f13）"]
+    end
+    subgraph EDGE["边 · 确定性处理"]
+        B["只读采集适配器（f30）"]
+        C["字段校验 / 去重（f33）"]
+        D["确定性规则引擎<br/>红线 / 权限 / 异常（f11 f40 f44）"]
+    end
+    subgraph CLOUD["云 · 试点分析（不回写）"]
+        E["定位辅助 + RAG 知识库"]
+        F["可选 LLM 通道<br/>本地 Ollama → 规则降级"]
+        G["建议展示 + 审计留痕（f15 f45）"]
+    end
+    A --> B --> C --> E --> F --> G
+    C --> D -->|"触发停止条件"| S["暂停建议 · 转人工（f44）"]
+    F -.->|"人工确认后方可采纳"| G
+    B -.->|"接口只读，不写回（f32）"| X["现有业务系统<br/>关单仍由人工执行"]
+    style S fill:#fdecea,stroke:#c0392b
+    style X fill:#eef2f7,stroke:#607d8b
+```
+
+**单向只读边界**：端到云不写回任何业务系统；关单、赔偿、客户签字仍由授权岗位人工执行（f05/f15/f32/f40）。完整主图、Ontology 与接口契约见 [`docs/技术方案.md`](docs/技术方案.md) 第四–六节。
+
 ---
 
 ## 一、仓库结构
@@ -22,7 +49,11 @@ fde-handover-collab/
 │   └── 07-智能体提示词/                  4 份提示词 + 来源追溯表
 ├── docs/                                 技术方案 + 原型说明 + 测试工具使用报告 + PR/Issue 截图
 │   ├── 测试工具使用报告.md                真机测试运行记录（CPython sqlite3 补丁）
+│   ├── llm_calls.jsonl                    LLM 通道调用日志（含降级记录）
 │   └── PR-Issue截图/                      9 张 GitHub 公开页面截图 + 索引
+├── app/                                  【服务】FastAPI MVP + 可选 LLM 通道
+│   ├── llm.py                             Ollama 调用 + RAG 自动降级
+│   └── main.py / auth.py / knowledge.py / harness.py / ui.html
 ├── src/                                  【代码】零依赖可运行原型
 │   ├── main.py / models.py / rules.py / locator.py / prompts.py / audit.py
 │   └── data/                             合成样例：6 缺陷 / 7 工单 / 户型字典
@@ -96,7 +127,7 @@ fde-handover-collab/
 python src/main.py --self-test              # 内置自检
 python src/main.py --demo                   # 离线演示：6 缺陷 → 候选 + 红线 + 审计
 python src/main.py --mode prompt --demo     # 输出可发模型的完整提示词（不调用模型）
-python -m unittest discover -s tests -v     # 12 项自动化测试
+python -m unittest discover -s tests -v     # 17 项自动化测试
 ```
 
 **零第三方依赖**，Python 3.9+ 直接运行，不联网、不写回任何业务系统（f32）。
@@ -113,6 +144,24 @@ python -m unittest discover -s tests -v     # 12 项自动化测试
 | 交接五要素 + 对方确认 | `src/rules.py::handover_complete` | f23 |
 | 审计留痕六要素 | `src/audit.py::build_audit` | f45 |
 | 提示词模板与来源声明 | `src/prompts.py` | f10 / f15 / f42 |
+| 可选 LLM 闭环：本地 Ollama 调用 + RAG 自动降级 | `app/llm.py`、`POST /api/v1/llm/answer` | f10 / f15 / f45 |
+
+### 可选 LLM 通道（真实调用 + 降级）
+
+默认**纯规则模式**，不联网、不需要密钥。配置本机 Ollama 后即切换为真实模型闭环：
+
+```bash
+ollama pull qwen3.5:0.8b
+export FDE_OLLAMA_MODEL=qwen3.5:0.8b     # FDE_OLLAMA_HOST / FDE_OLLAMA_TIMEOUT 可选
+# 启动 FastAPI 后：
+curl -X POST "http://127.0.0.1:8000/api/v1/llm/answer?q=现场验房员有哪些权限"
+```
+
+- 调用链：RAG 检索片段 → 带事实编号的提示词 → Ollama `/api/chat` → 标注来源的回答
+- 模型未启动、超时或返回异常时**自动退回 RAG 检索**，响应 `backend` 字段标明 `ollama` / `rules`，业务不中断
+- 每次调用（含降级）写入 `docs/llm_calls.jsonl`：后端、耗时、错误原因；`GET /api/v1/llm/status` 查看配置状态
+- 回答仍属候选建议，需人工确认后方可进入整改流程（f15/f45）
+- **验证说明**：通道逻辑由 5 项单测覆盖（真实请求构造用 mock、降级路径真实运行）。本机已安装 Ollama CLI 但当时无运行实例与本地模型，故未生成伪造的真实模型输出；按上面命令即可复现真实调用。
 
 ### 安全边界
 
