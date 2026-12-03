@@ -151,17 +151,20 @@ python -m unittest discover -s tests -v     # 17 项自动化测试
 默认**纯规则模式**，不联网、不需要密钥。配置本机 Ollama 后即切换为真实模型闭环：
 
 ```bash
-ollama pull qwen3.5:0.8b
-export FDE_OLLAMA_MODEL=qwen3.5:0.8b     # FDE_OLLAMA_HOST / FDE_OLLAMA_TIMEOUT 可选
+ollama serve                              # 若服务未运行；本机已装 qwen2.5:1.5b
+export FDE_OLLAMA_MODEL=qwen2.5:1.5b      # FDE_OLLAMA_HOST / FDE_OLLAMA_TIMEOUT 可选
 # 启动 FastAPI 后：
 curl -X POST "http://127.0.0.1:8000/api/v1/llm/answer?q=现场验房员有哪些权限"
 ```
+
+本机已实测的真实调用（`docs/llm_calls.jsonl` 第 2 条）：`backend=ollama`、
+`model=qwen2.5:1.5b`、耗时 497ms，回答基于 RAG 片段并标注了 `[f13]` 事实编号。
 
 - 调用链：RAG 检索片段 → 带事实编号的提示词 → Ollama `/api/chat` → 标注来源的回答
 - 模型未启动、超时或返回异常时**自动退回 RAG 检索**，响应 `backend` 字段标明 `ollama` / `rules`，业务不中断
 - 每次调用（含降级）写入 `docs/llm_calls.jsonl`：后端、耗时、错误原因；`GET /api/v1/llm/status` 查看配置状态
 - 回答仍属候选建议，需人工确认后方可进入整改流程（f15/f45）
-- **验证说明**：通道逻辑由 5 项单测覆盖（真实请求构造用 mock、降级路径真实运行）。本机已安装 Ollama CLI 但当时无运行实例与本地模型，故未生成伪造的真实模型输出；按上面命令即可复现真实调用。
+- **验证说明**：通道逻辑由 5 项单测覆盖（真实请求构造用 mock、降级路径真实运行）；另有一次真实模型调用记录（未配置模型的降级记录与真实调用均保留在日志中，可对照）。日志含时间戳、后端、耗时，无伪造输出。
 
 ### 安全边界
 
