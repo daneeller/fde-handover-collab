@@ -1,0 +1,1 @@
+{"ts": "2026-12-03T12:25:34", "question": "现场验房员有哪些权限", "model": null, "top_k": 5, "corpus_size": 63, "total_hits": 32, "backend": "rules", "outcome": "skipped", "reason": "model_not_configured", "elapsed_ms": 0.16, "answer_backend": "rules"}
