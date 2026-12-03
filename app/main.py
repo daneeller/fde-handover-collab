@@ -31,6 +31,7 @@ from src.rules import dedupe_by_master, detect_red_lines, handover_complete  # n
 from .auth import PERMISSIONS, ROLE_LABELS, User, auth_store  # noqa: E402
 from .harness import run_harness  # noqa: E402
 from .knowledge import knowledge_base  # noqa: E402
+from .llm import answer as llm_answer, status as llm_status  # noqa: E402
 
 app = FastAPI(
     title="交房缺陷与整改协同 · MVP",
@@ -251,6 +252,20 @@ def knowledge_graph(user: User = Depends(require("knowledge:read"))) -> Dict[str
 @app.get("/api/v1/knowledge/mermaid")
 def knowledge_mermaid(user: User = Depends(require("knowledge:read"))) -> Dict[str, str]:
     return {"mermaid": knowledge_base.mermaid()}
+
+
+# ---------- 可选 LLM 通道（本地 Ollama + 规则降级） ----------
+@app.get("/api/v1/llm/status")
+def llm_status_api(user: User = Depends(require("knowledge:read"))) -> Dict[str, Any]:
+    return llm_status()
+
+
+@app.post("/api/v1/llm/answer")
+def llm_answer_api(q: str = Query(..., description="问题"),
+                   top_k: int = Query(default=5, ge=1, le=20),
+                   user: User = Depends(require("knowledge:read"))) -> Dict[str, Any]:
+    """真实模型优先；无模型/调用失败自动降级 RAG，响应标明 backend。"""
+    return llm_answer(q, knowledge_base, top_k)
 
 
 # ---------- Harness ----------
