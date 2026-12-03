@@ -20,7 +20,9 @@ fde-handover-collab/
 │   ├── 03-现场调研分析/                  现场调研报告 + 现状流程图（Mermaid）
 │   ├── 04-项目原有资料/                  四份原始 HTML 材料
 │   └── 07-智能体提示词/                  4 份提示词 + 来源追溯表
-├── docs/                                 技术方案（md + docx）+ 原型使用说明
+├── docs/                                 技术方案 + 原型说明 + 测试工具使用报告 + PR/Issue 截图
+│   ├── 测试工具使用报告.md                真机测试运行记录（CPython sqlite3 补丁）
+│   └── PR-Issue截图/                      9 张 GitHub 公开页面截图 + 索引
 ├── src/                                  【代码】零依赖可运行原型
 │   ├── main.py / models.py / rules.py / locator.py / prompts.py / audit.py
 │   └── data/                             合成样例：6 缺陷 / 7 工单 / 户型字典
@@ -81,6 +83,8 @@ fde-handover-collab/
 
 - `技术方案.md` / `技术方案.docx`：需求基线、最小试点与排除范围、对照测量、端—边—云架构、Ontology、BOM/SDK 与接口契约、代理职责与人工控制、构建计划、终止标准、风险合规。
 - `原型使用说明.md`：可运行原型的命令、功能—事实编号映射、样例数据说明与边界声明。
+- `测试工具使用报告.md` 与 `测试工具-validation_*.json`：CPython #162414 补丁的真实运行记录（Windows Release 三配置、backup 专项 27 项、`test_sqlite3` 全套 534 run / 7 skip / 0 fail）与 GIL 验证数据。原始归档见 `opensource-course-portfolio/02-testing-tool-report/`。
+- `PR-Issue截图/`：9 张 GitHub 公开页面真实截图（CPython 的 PR #162594 / Issue #162414 / #161868 / PR #161930，Flet 的 PR #7101 / #7110 / #7113 / #7127），文件名按仓库与编号标注，清单见该目录 `README.md`。原始归档见 `opensource-course-portfolio/03-pr-issue-screenshots/`。
 
 ---
 
