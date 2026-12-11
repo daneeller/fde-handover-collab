@@ -79,6 +79,7 @@
 <nav>
   <button data-p="overview" class="active">概览</button>
   <button data-p="defects">缺陷台账</button>
+  <button data-p="workflow">业务闭环</button>
   <button data-p="kb">知识库检索</button>
   <button data-p="harness">Harness 评估</button>
   <button data-p="perm">权限与边界</button>
@@ -108,6 +109,40 @@
     <div class="card">
       <h2>缺陷台账 <span class="hint" id="defectHint"></span></h2>
       <div id="defects">登录后加载。</div>
+    </div>
+  </section>
+
+  <section class="panel" id="p-workflow">
+    <div class="notice">端到端闭环：<b>定位 → 复核 → 审计</b>。必须先定位生成审计骨架，再填写人工决策；本界面只读试点，不回写工单、不自动关单。</div>
+    <div class="card">
+      <h2>① 部位定位</h2>
+      <div class="searchbar">
+        <select id="locateDefect" title="选择缺陷"><option value="">加载中…</option></select>
+        <button id="locateBtn">运行定位</button>
+      </div>
+      <div id="locateOut"><p class="hint">选择缺陷后运行，查看候选部位、置信度与事实引用。</p></div>
+    </div>
+    <div class="card">
+      <h2>② 人工复核</h2>
+      <div class="searchbar">
+        <select id="reviewDecision">
+          <option value="采纳">采纳</option>
+          <option value="不采纳">不采纳</option>
+          <option value="转人工">转人工</option>
+        </select>
+        <input id="reviewNote" type="text" placeholder="人工改动说明（必填）" style="flex:1">
+        <button id="reviewBtn">提交复核</button>
+      </div>
+      <p class="hint">决策只允许「采纳 / 不采纳 / 转人工」，理由不得为空；复核只留痕，不修改缺陷状态、不关单。</p>
+      <div id="reviewOut"></div>
+    </div>
+    <div class="card">
+      <h2>③ 审计留痕</h2>
+      <div class="searchbar">
+        <button id="auditBtn" class="ghost">刷新审计记录</button>
+        <span class="hint" id="auditDefectHint"></span>
+      </div>
+      <div id="auditOut"><p class="hint">完成定位与复核后点击查看人工改动与签核人。</p></div>
     </div>
   </section>
 
@@ -193,7 +228,7 @@
     $('stats').innerHTML=
       '<div class="stat"><b>'+d.defects+'</b><span>演示缺陷</span></div>'+
       '<div class="stat"><b>'+d.corpus+'</b><span>知识库语料</span></div>'+
-      '<div class="stat"><b>13</b><span>API 接口</span></div>'+
+      '<div class="stat"><b>15</b><span>API 接口</span></div>'+
       '<div class="stat"><b>5</b><span>权限角色</span></div>';
   }
   async function loadDefects(){
@@ -233,13 +268,65 @@
         }).join('')+'<p class="hint">'+esc(d.note||'')+'</p>';
     }catch(e){$('runBtn').disabled=false;msg('评估失败：'+e.message,true)}
   }
+  function currentDefect(){return $('locateDefect').value||''}
+  function fillDefectOptions(items){
+    var sel=$('locateDefect');sel.innerHTML='';
+    (items||[]).forEach(function(x){
+      var o=document.createElement('option');o.value=x.defect_id;
+      o.textContent=x.defect_id+' · '+x.unit;sel.appendChild(o)
+    });
+    $('auditDefectHint').textContent=sel.value?('当前缺陷 '+sel.value):'请先选择缺陷'
+  }
+  async function doLocate(){
+    var id=currentDefect();if(!token){msg('请先登录',true);return}
+    if(!id){msg('请先选择缺陷',true);return}
+    try{
+      var d=await api('/api/v1/defects/'+encodeURIComponent(id)+'/locate',{method:'POST'});
+      $('locateOut').innerHTML='<p><b>'+esc(d.unit)+'</b> · '+esc(d.decision)+'</p>'+
+        '<div class="hit">'+esc(d.suggestion_or_prompt)+'</div>'+
+        '<p class="hint">红线 '+(d.red_lines||[]).length+' 条 · 交房五要素 '+(d.handover_complete?'齐全':'不齐')+' · 操作人 '+esc(d.operator)+'</p>'+
+        '<details><summary>查看审计骨架</summary><pre style="white-space:pre-wrap;font-size:12px">'+esc(JSON.stringify(d.audit,null,2))+'</pre></details>';
+      msg('定位完成，审计骨架已生成，可继续复核');
+    }catch(e){msg('定位失败：'+e.message,true)}
+  }
+  async function doReview(){
+    var id=currentDefect();
+    if(!token){msg('请先登录',true);return}
+    if(!id){msg('请先选择缺陷',true);return}
+    var note=$('reviewNote').value.trim();
+    if(!note){msg('人工改动说明不能为空',true);return}
+    try{
+      var d=await api('/api/v1/defects/'+encodeURIComponent(id)+'/review',{method:'POST',
+        body:JSON.stringify({decision:$('reviewDecision').value,note:note})});
+      $('reviewOut').innerHTML='<div class="hit">已留痕 · '+esc(d.reviewer)+'（'+esc(d.role)+'） · '+esc(d.decision)+
+        ' · '+esc(d.human_change)+'<div class="src">业务编号 '+esc(d.business_id)+' · 事实引用 '+(d.fact_refs||[]).join('、')+'</div></div>'+
+        '<p class="hint">'+esc(d.note)+'</p>';
+      msg('复核已记录，未修改缺陷状态、未关单');
+    }catch(e){msg('复核失败：'+e.message,true)}
+  }
+  async function doAudit(){
+    var id=currentDefect();if(!token){msg('请先登录',true);return}
+    if(!id){msg('请先选择缺陷',true);return}
+    try{
+      var d=await api('/api/v1/defects/'+encodeURIComponent(id)+'/audit');
+      $('auditOut').innerHTML='<pre style="white-space:pre-wrap;font-size:12.5px">'+esc(JSON.stringify(d,null,2))+'</pre>';
+    }catch(e){$('auditOut').innerHTML='<p class="err">'+esc(e.message)+'（请先运行定位）</p>'}
+  }
   function loadAll(){
     loadStats().catch(function(){});
-    if(token){loadDefects().catch(function(){});loadHarness(false).catch(function(){})}
+    if(token){
+      loadDefects().catch(function(){});
+      loadHarness(false).catch(function(){});
+      api('/api/v1/defects').then(function(d){fillDefectOptions(d.items)}).catch(function(){});
+    }
   }
   $('searchBtn').onclick=doSearch;
   $('q').onkeydown=function(e){if(e.key==='Enter')doSearch()};
   $('runBtn').onclick=function(){loadHarness(true)};
+  $('locateBtn').onclick=doLocate;
+  $('reviewBtn').onclick=doReview;
+  $('auditBtn').onclick=doAudit;
+  $('locateDefect').onchange=function(){$('auditDefectHint').textContent=this.value?('当前缺陷 '+this.value):'请先选择缺陷'};
   loadAll();
 })();
 </script>

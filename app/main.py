@@ -20,7 +20,8 @@ if str(ROOT) not in sys.path:
 from fastapi import Depends, FastAPI, Header, HTTPException, Query  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import HTMLResponse, JSONResponse  # noqa: E402
-from pydantic import BaseModel, Field  # noqa: E402
+from pydantic import BaseModel, Field, field_validator  # noqa: E402
+from typing import Literal  # noqa: E402
 
 from src.audit import build_audit  # noqa: E402
 from src.locator import load_parts, locate  # noqa: E402
@@ -95,15 +96,33 @@ class LoginRequest(BaseModel):
 
 
 class DefectCreate(BaseModel):
-    unit: str = Field(..., description="户号，如 7栋-1802")
-    description: str = Field(..., description="缺陷描述")
+    # D4：户号格式校验 + 描述非空，避免台账出现无描述/乱码条目
+    unit: str = Field(..., min_length=3, max_length=40,
+                      pattern=r"^[\u4e00-\u9fa5A-Za-z0-9\-栋单元室号梯队层]+$",
+                      description="户号，如 7栋-1802")
+    description: str = Field(..., min_length=1, max_length=2000, description="缺陷描述，不得为空")
     photo_ids: List[str] = Field(default_factory=list, description="照片引用")
     expected_part: Optional[str] = Field(default=None, description="可选：预期部位编码（演示验收用）")
 
+    @field_validator("description")
+    @classmethod
+    def _description_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("缺陷描述不能为空白")
+        return v
+
 
 class ReviewRequest(BaseModel):
-    decision: str = Field(..., description="采纳 / 不采纳 / 转人工")
-    note: str = Field(default="", description="人工改动说明，由具名人员填写")
+    # D2/D3：决策枚举化 + 人工说明非空，保证留痕可追溯
+    decision: Literal["采纳", "不采纳", "转人工"] = Field(..., description="采纳 / 不采纳 / 转人工")
+    note: str = Field(..., min_length=1, description="人工改动说明，由具名人员填写")
+
+    @field_validator("note")
+    @classmethod
+    def _note_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("人工改动说明不能为空白")
+        return v
 
 
 # ---------- 基础与健康 ----------
@@ -233,7 +252,13 @@ def review_defect(defect_id: str, req: ReviewRequest,
 @app.get("/api/v1/defects/{defect_id}/audit")
 def get_audit(defect_id: str, user: User = Depends(require("audit:read"))) -> Dict[str, Any]:
     store.get(defect_id)
-    return store.audits.get(defect_id, {"note": "尚未生成审计记录，请先调用 /locate"})
+    # D6：无审计记录返回 404 + 业务错误码，避免调用方把 200 提示误判为成功
+    if defect_id not in store.audits:
+        raise HTTPException(
+            404,
+            {"code": "AUDIT_NOT_READY", "msg": "尚未生成审计记录，请先调用 /locate"},
+        )
+    return store.audits[defect_id]
 
 
 # ---------- 知识库：RAG + LLM Wiki ----------

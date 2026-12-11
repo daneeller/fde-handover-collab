@@ -166,6 +166,23 @@ curl -X POST "http://127.0.0.1:8000/api/v1/llm/answer?q=现场验房员有哪些
 - 回答仍属候选建议，需人工确认后方可进入整改流程（f15/f45）
 - **验证说明**：通道逻辑由 5 项单测覆盖（真实请求构造用 mock、降级路径真实运行）；另有一次真实模型调用记录（未配置模型的降级记录与真实调用均保留在日志中，可对照）。日志含时间戳、后端、耗时，无伪造输出。
 
+**本地能力 vs 线上已部署能力（重要）**：LLM 通道的源码自 2026-12-03 起已在仓库中（`app/llm.py`、`app/main.py` 的 `/api/v1/llm/status` 与 `/api/v1/llm/answer`），本地启动即可用；**云端演示实例是否包含这些端点，取决于最近一次部署时间**，请以线上 `/openapi.json` 为准。若线上未出现 llm 端点，说明部署版本早于该提交，重新部署后即可验证（云端通常未配置 Ollama，会自动走 `backend=rules` 降级，这是设计行为，不是接口缺失）。
+
+### 人工闭环的调用顺序
+
+复核与审计存在明确前置依赖，**必须先定位再复核、再查审计**：
+
+```bash
+# 1) 定位（生成审计骨架）  2) 复核（写入人工改动/签核人）  3) 查审计
+curl -X POST .../api/v1/defects/D-1003/locate -H "X-Auth-Token: $TOKEN"
+curl -X POST .../api/v1/defects/D-1003/review -H "X-Auth-Token: $TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"decision":"采纳","note":"已核对现场照片，同意方案"}'
+curl .../api/v1/defects/D-1003/audit -H "X-Auth-Token: $TOKEN"
+```
+
+未先 `/locate` 时，`/audit` 返回 `404 {"code":"AUDIT_NOT_READY"}`，提示先完成定位。决策值只允许 `采纳 / 不采纳 / 转人工`，人工说明不得为空，否则返回 422（互测 D2/D3/D6 修复项）。
+
 ### 安全边界
 
 1. 只产出**候选建议**与**转人工提示**，不产生业务动作。
