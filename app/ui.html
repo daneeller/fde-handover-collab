@@ -88,6 +88,11 @@
       <section class="panel" id="p-workflow">
         <div class="ws-head"><h2>业务闭环</h2><p>定位 → 复核 → 审计，全程留痕</p></div>
         <div class="notice">端到端闭环：<b>定位 → 复核 → 审计</b>。必须先定位生成审计骨架，再填写人工决策；本界面只读试点，不回写工单、不自动关单。</div>
+        <div class="flow">
+          <div class="flow-step" id="flow1"><div class="step-n">1</div><b>部位定位</b><p>匹配部位 · 置信度 · 事实引用</p></div>
+          <div class="flow-step" id="flow2"><div class="step-n">2</div><b>人工复核</b><p>采纳 / 不采纳 / 转人工 + 理由</p></div>
+          <div class="flow-step" id="flow3"><div class="step-n">3</div><b>审计留痕</b><p>签核人 · 决策 · 资料版本</p></div>
+        </div>
         <div class="card">
           <h2>① 部位定位</h2>
           <div class="searchbar">
@@ -148,9 +153,17 @@
         <div id="askResult"></div>
       </section>
 
-      <!-- 知识图谱（批次5填充） -->
+      <!-- 知识图谱 -->
       <section class="panel" id="p-graph">
-        <div class="ws-head"><h2>知识图谱</h2><p>实体关系与 Mermaid 视图</p></div>
+        <div class="ws-head"><h2>知识图谱</h2><p>实体关系与 Mermaid 视图，来自 <code>/knowledge/graph</code></p></div>
+        <div class="card">
+          <h2>实体关系 <span class="hint" id="graphStat"></span></h2>
+          <div id="graphOut"><p class="hint">进入本页自动加载。</p></div>
+        </div>
+        <div class="card">
+          <h2>Mermaid 视图</h2>
+          <div id="graphMermaid"><p class="hint">切换本页时生成。</p></div>
+        </div>
       </section>
 
       <!-- Harness -->
@@ -162,9 +175,20 @@
         </div>
       </section>
 
-      <!-- 审计日志（批次5填充） -->
+      <!-- 审计日志 -->
       <section class="panel" id="p-audit">
         <div class="ws-head"><h2>审计日志</h2><p>人工决策的时间线与留痕</p></div>
+        <div class="card">
+          <h2>选择缺陷 <span class="hint">完成定位与复核后，决策将写入审计骨架</span></h2>
+          <div class="searchbar">
+            <select id="auditDefect" title="选择缺陷"><option value="">加载中…</option></select>
+            <button id="auditTimelineBtn" class="ghost">查看时间线</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2>审计时间线</h2>
+          <div id="auditTimeline"><p class="hint">选择缺陷并查看；需先运行定位生成审计骨架。</p></div>
+        </div>
       </section>
 
       <!-- 权限与边界 -->
@@ -259,9 +283,12 @@
   function currentDefect(){return $('locateDefect').value||''}
   function fillDefectOptions(items){
     var sel=$('locateDefect');sel.innerHTML='';
+    var auditSel=$('auditDefect'); if(auditSel)auditSel.innerHTML='';
     (items||[]).forEach(function(x){
       var o=document.createElement('option');o.value=x.defect_id;
       o.textContent=x.defect_id+' · '+x.unit;sel.appendChild(o)
+      if(auditSel){ var o2=document.createElement('option');o2.value=x.defect_id;
+        o2.textContent=x.defect_id+' · '+x.unit;auditSel.appendChild(o2); }
     });
     $('auditDefectHint').textContent=sel.value?('当前缺陷 '+sel.value):'请先选择缺陷'
   }
@@ -274,6 +301,7 @@
         '<div class="hit">'+esc(d.suggestion_or_prompt)+'</div>'+
         '<p class="hint">红线 '+(d.red_lines||[]).length+' 条 · 交房五要素 '+(d.handover_complete?'齐全':'不齐')+' · 操作人 '+esc(d.operator)+'</p>'+
         '<details><summary>查看审计骨架</summary><pre>'+esc(JSON.stringify(d.audit,null,2))+'</pre></details>';
+      $('flow1').classList.add('done');
       msg('定位完成，审计骨架已生成，可继续复核');
     }catch(e){msg('定位失败：'+e.message,true)}
   }
@@ -289,6 +317,7 @@
       $('reviewOut').innerHTML='<div class="hit">已留痕 · '+esc(d.reviewer)+'（'+esc(d.role)+'） · '+esc(d.decision)+
         ' · '+esc(d.human_change)+'<div class="src">业务编号 '+esc(d.business_id)+' · 事实引用 '+(d.fact_refs||[]).join('、')+'</div></div>'+
         '<p class="hint">'+esc(d.note)+'</p>';
+      $('flow2').classList.add('done');
       msg('复核已记录，未修改缺陷状态、未关单');
     }catch(e){msg('复核失败：'+e.message,true)}
   }
@@ -298,7 +327,43 @@
     try{
       var d=await api('/api/v1/defects/'+encodeURIComponent(id)+'/audit');
       $('auditOut').innerHTML='<pre>'+esc(JSON.stringify(d,null,2))+'</pre>';
+      $('flow3').classList.add('done');
     }catch(e){$('auditOut').innerHTML='<p class="err">'+esc(e.message)+'（请先运行定位）</p>'}
+  }
+
+  // 知识图谱
+  var graphLoaded=false;
+  async function loadGraph(){
+    if(graphLoaded)return;
+    try{
+      var g=await api('/api/v1/knowledge/graph');
+      var nodes=(g.nodes||[]), edges=(g.edges||[]);
+      $('graphStat').textContent='节点 '+nodes.length+' · 关系 '+edges.length;
+      var list=nodes.slice(0,14).map(function(n){
+        return '<div class="hit"><b>'+esc(n.label||n.id||n.name||'')+'</b><div class="src">'+esc(n.id||'')+' · '+esc(n.type||n.category||'实体')+'</div></div>'
+      }).join('');
+      $('graphOut').innerHTML=list || '<p class="hint">图谱暂无节点</p>';
+      var m=await api('/api/v1/knowledge/mermaid');
+      $('graphMermaid').innerHTML='<pre>'+esc(m.mermaid||'')+'</pre>';
+      graphLoaded=true;
+    }catch(e){ $('graphOut').innerHTML='<p class="err">图谱加载失败：'+esc(e.message)+'</p>'; }
+  }
+
+  // 审计时间线
+  async function loadAuditTimeline(){
+    var id=$('auditDefect').value;
+    if(!id){msg('请先选择缺陷',true);return}
+    try{
+      var d=await api('/api/v1/defects/'+encodeURIComponent(id)+'/audit');
+      var items=[];
+      Object.keys(d).forEach(function(k){
+        var v=d[k];
+        if(typeof v==='object') v=JSON.stringify(v);
+        items.push('<div class="tl-item"><b>'+esc(k)+'</b> · '+esc(v)+'</div>');
+      });
+      $('auditTimeline').innerHTML='<div class="timeline">'+items.join('')+'</div>'+
+        '<details><summary>查看原始审计 JSON</summary><pre>'+esc(JSON.stringify(d,null,2))+'</pre></details>';
+    }catch(e){ $('auditTimeline').innerHTML='<p class="err">'+esc(e.message)+'（请先运行定位）</p>'; }
   }
 
   // 侧边栏导航
@@ -387,6 +452,7 @@
   }
   $('askBtn').onclick=doAsk;
   $('askQ').onkeydown=function(e){if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))doAsk()};
+  $('auditTimelineBtn').onclick=loadAuditTimeline;
   $('searchBtn').onclick=doSearch;
   $('q').onkeydown=function(e){if(e.key==='Enter')doSearch()};
   $('runBtn').onclick=function(){loadHarness(true)};
