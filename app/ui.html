@@ -44,7 +44,9 @@
     <header class="topbar">
       <div class="tb-left"><b>交房缺陷与整改协同</b> · 从验房到复核的闭环协作</div>
       <div class="tb-right">
-        <!-- 模型状态灯由批次4注入 -->
+        <span class="llm-pill" id="llmPill" title="点击查看模型配置">
+          <span class="dot"></span><span id="llmPillText">检测中…</span>
+        </span>
         <span class="who" id="who" style="display:none"></span>
         <button class="ghost" id="logoutBtn">切换身份</button>
       </div>
@@ -131,9 +133,19 @@
         </div>
       </section>
 
-      <!-- 智能问答（批次4填充） -->
+      <!-- 智能问答 -->
       <section class="panel" id="p-ask">
         <div class="ws-head"><h2>智能问答</h2><p>真实模型优先，自动降级检索；结论附证据与耗时</p></div>
+        <div class="card ask-box">
+          <h2>向知识库提问</h2>
+          <textarea id="askQ" placeholder="例如：交房五要素不齐时应该怎么处理？">交房五要素不齐时应该怎么处理？</textarea>
+          <div class="ask-actions">
+            <button id="askBtn">提问</button>
+            <label class="hint"><input type="checkbox" id="kbOnly"> 仅看检索预览（不调用模型）</label>
+          </div>
+          <p class="hint">回答严格依据知识库事实片段；证据不足时明确拒答。所有结论需人工确认后方可进入整改流程。</p>
+        </div>
+        <div id="askResult"></div>
       </section>
 
       <!-- 知识图谱（批次5填充） -->
@@ -307,14 +319,74 @@
     location.href='/login'+q;
   };
 
+  // 模型状态灯
+  async function loadLLMStatus(){
+    try{
+      var s=await api('/api/v1/llm/status');
+      var pill=$('llmPill'), txt=$('llmPillText');
+      if(s.enabled){ pill.classList.add('ready'); txt.textContent='模型已就绪 · '+(s.model||'');
+        pill.onclick=function(){ msg('模型：'+esc(s.model)+' · 后端 Ollama · 地址 '+esc(s.host)); };
+      } else { pill.classList.remove('ready'); txt.textContent='规则演示模式';
+        pill.onclick=function(){
+          $('askResult').innerHTML='<div class="llm-detail"><div class="kv">'+
+            '<b>后端</b><span>规则检索（RAG）</span>'+
+            '<b>模型</b><span>'+esc(s.model||'未配置')+'</span>'+
+            '<b>地址</b><span>'+esc(s.host)+'</span>'+
+            '<b>说明</b><span>'+esc(s.note)+'</span>'+
+            '</div></div>';
+          showPanel('ask');
+        };
+      }
+    }catch(e){ $('llmPillText').textContent='状态未知'; }
+  }
+  function showPanel(p){
+    document.querySelectorAll('.sb-item').forEach(function(x){x.classList.remove('active')});
+    document.querySelectorAll('.panel').forEach(function(x){x.classList.remove('on')});
+    var item=document.querySelector('.sb-item[data-p="'+p+'"]'); if(item)item.classList.add('active');
+    var panel=$('p-'+p); if(panel)panel.classList.add('on');
+  }
+
+  // 智能问答
+  async function doAsk(){
+    var question=$('askQ').value.trim();
+    if(!question){msg('请先输入问题',true);return}
+    var kbOnly=$('kbOnly').checked;
+    var btn=$('askBtn'); btn.disabled=true; btn.textContent='检索中…';
+    try{
+      var d;
+      if(kbOnly){
+        var r=await api('/api/v1/knowledge/search?q='+encodeURIComponent(question)+'&top_k=5');
+        d={backend:'rules', answer:'（检索预览）命中 '+r.total_hits+' 条，以下为证据片段：',
+           contexts:r.results, elapsed_ms:'—', note:'仅检索，未调用模型'};
+      } else {
+        d=await api('/api/v1/llm/answer?q='+encodeURIComponent(question)+'&top_k=5',{method:'POST',body:''});
+      }
+      var backendTag = d.backend==='ollama' ? '<span class="tag ok">Ollama 生成</span>'
+                     : '<span class="tag warn">规则 / 检索模式</span>';
+      var evi=(d.contexts||[]).map(function(c){
+        return '<div class="hit">'+esc(c.text)+'<div class="src">['+esc(c.fact_id)+'] · 来源 '+esc(c.source)+' · 相关度 '+esc(c.score)+'</div></div>'
+      }).join('') || '<p class="hint">无检索命中</p>';
+      $('askResult').innerHTML='<div class="answer-card">'+
+        '<div class="ans-head"><span>'+backendTag+' 耗时 '+esc(d.elapsed_ms)+' ms</span><span class="hint">grounded: '+esc(d.grounded)+'</span></div>'+
+        '<div class="ans-body">'+esc(d.answer)+'</div>'+
+        '<div class="ans-evi"><div class="evi-title">证据引用（RAG 召回）</div>'+evi+'</div>'+
+        '</div><p class="hint">'+esc(d.note||'')+' · 留痕：'+esc(d.log_path||'—')+'</p>';
+      msg('问答完成');
+    }catch(e){msg('问答失败：'+e.message,true)}
+    finally{ btn.disabled=false; btn.textContent='提问'; }
+  }
+
   function loadAll(){
     loadStats().catch(function(){});
+    loadLLMStatus().catch(function(){});
     if(token){
       loadDefects().catch(function(){});
       loadHarness(false).catch(function(){});
       api('/api/v1/defects').then(function(d){fillDefectOptions(d.items)}).catch(function(){});
     }
   }
+  $('askBtn').onclick=doAsk;
+  $('askQ').onkeydown=function(e){if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))doAsk()};
   $('searchBtn').onclick=doSearch;
   $('q').onkeydown=function(e){if(e.key==='Enter')doSearch()};
   $('runBtn').onclick=function(){loadHarness(true)};
