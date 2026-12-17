@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登录 · 交房缺陷与整改协同</title>
+<style>/*__THEME_CSS__*/</style>
+</head>
+<body>
+<div class="auth-wrap">
+  <!-- 左侧品牌区 -->
+  <section class="auth-brand">
+    <div class="logo">
+      <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
+        <path d="M6 22 24 8l18 14v18a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V22Z" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+        <path d="M17 32l5 5 10-11" stroke="#7fe0b0" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>交房缺陷与整改协同系统</span>
+    </div>
+    <h1>让每一处交付缺陷<br>都有据可查</h1>
+    <p class="slogan">从验房登记到整改复核，全程留痕、结论可追溯。</p>
+    <div class="auth-feats">
+      <div class="auth-feat">
+        <div class="ic">◎</div>
+        <div><b>部位可定位</b><span>缺陷自动匹配部位，附置信度与事实编号</span></div>
+      </div>
+      <div class="auth-feat">
+        <div class="ic">↺</div>
+        <div><b>整改可追溯</b><span>定位 → 人工复核 → 审计留痕，闭环可查</span></div>
+      </div>
+      <div class="auth-feat">
+        <div class="ic">✦</div>
+        <div><b>结论有证据</b><span>RAG 知识库逐条引用，拒答越界问题</span></div>
+      </div>
+    </div>
+    <div class="auth-foot">开源技术创新应用课程 · FDE 综合项目 · MVP 演示环境</div>
+  </section>
+
+  <!-- 右侧登录卡 -->
+  <section class="auth-panel">
+    <div class="auth-card">
+      <div class="eyebrow">HANDOVER CO-PILOT</div>
+      <h2>登录工作台</h2>
+      <p class="sub">选择岗位身份，进入你的协作视图</p>
+
+      <div class="field">
+        <label for="role">岗位角色</label>
+        <select id="role">
+          <option value="admin">租户管理员</option>
+          <option value="inspector" selected>现场验房员</option>
+          <option value="rectifier">整改项目专员</option>
+          <option value="auditor">工程质量经理</option>
+          <option value="viewer">只读观察员</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="name">操作人员姓名</label>
+        <input id="name" type="text" value="界面演示" placeholder="输入具名操作人员">
+      </div>
+      <button class="btn-main" id="loginBtn">进入工作台 →</button>
+      <div class="errbox" id="err"></div>
+
+      <div class="divider">或</div>
+      <button class="guest ghost" id="guestBtn">以访客身份浏览</button>
+
+      <details class="demo-box">
+        <summary>演示账号说明（点击展开）</summary>
+        <div class="demo-body">
+          <div class="demo-row"><b>租户管理员</b><span>全部权限</span></div>
+          <div class="demo-row"><b>现场验房员</b><span>登记 / 定位 / 知识库</span></div>
+          <div class="demo-row"><b>整改项目专员</b><span>定位 / 复核留痕</span></div>
+          <div class="demo-row"><b>工程质量经理</b><span>审计 / Harness</span></div>
+          <div class="demo-row"><b>只读观察员</b><span>缺陷 / 知识库只读</span></div>
+          <div class="demo-row" style="border:0"><b>演示模式</b><span>免密登录，令牌 HMAC 签名</span></div>
+        </div>
+      </details>
+    </div>
+  </section>
+</div>
+
+<script>
+(function(){
+  var SHARE = new URLSearchParams(location.search).get('sharecode') || '';
+  var q = SHARE ? '?sharecode=' + encodeURIComponent(SHARE) : '';
+  var $ = function(id){ return document.getElementById(id); };
+  function go(){ location.href = '/ui' + q; }
+  // 已有会话则直接进工作台
+  if (sessionStorage.getItem('fde_token')) { go(); }
+
+  $('loginBtn').onclick = async function(){
+    $('err').textContent = '';
+    try {
+      var r = await fetch('/api/v1/auth/login' + q, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({name: $('name').value || '演示用户', role: $('role').value})
+      });
+      var d = await r.json();
+      if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+      sessionStorage.setItem('fde_token', d.token);
+      sessionStorage.setItem('fde_user', JSON.stringify(d));
+      go();
+    } catch(e) {
+      $('err').textContent = '登录失败：' + e.message;
+    }
+  };
+  $('guestBtn').onclick = function(){
+    sessionStorage.removeItem('fde_token');
+    go();
+  };
+  $('name').onkeydown = function(e){ if (e.key === 'Enter') $('loginBtn').click(); };
+})();
+</script>
+</body>
+</html>

@@ -49,6 +49,18 @@ app.add_middleware(
 PARTS = load_parts(ROOT / "src/data/unit_parts.json")
 
 
+def _render_page(filename: str) -> str:
+    """渲染前端页面：把设计系统 theme.css 内联进 HTML 占位符。
+
+    采用服务端内联而非 <link>，使浏览器只需一次请求即可拿到完整样式，
+    不受分享码网关对静态资源请求的拦截影响；theme.css 仍是仓库中的独立文件。
+    """
+    html = (Path(__file__).parent / filename).read_text(encoding="utf-8")
+    theme = (ROOT / "static" / "theme.css")
+    css = theme.read_text(encoding="utf-8") if theme.exists() else ""
+    return html.replace("/*__THEME_CSS__*/", css)
+
+
 class Store:
     """演示用内存态；重启恢复样例，不连接任何真实业务系统。"""
 
@@ -130,20 +142,27 @@ class ReviewRequest(BaseModel):
 def root(accept: Optional[str] = Header(default=None)):
     """浏览器访问展示演示界面；API 客户端（Accept: application/json）仍取项目信息。"""
     if accept and "text/html" in accept:
-        return HTMLResponse((Path(__file__).parent / "ui.html").read_text(encoding="utf-8"))
+        return HTMLResponse(_render_page("ui.html"))
     return JSONResponse({
         "project": "交房缺陷与整改协同 · MVP",
         "five_elements": ["FastAPI", "Harness", "知识库(RAG+图谱)", "权限分层", "在线部署"],
         "boundary": "只读试点；不回写工单、不自动关单、不代替客户签字（f05/f32/f40）",
         "docs": "/docs",
         "ui": "/ui",
+        "login": "/login",
     })
+
+
+@app.get("/login", response_class=HTMLResponse, include_in_schema=False)
+def login_page() -> HTMLResponse:
+    """独立品牌化登录页；未登录访客的第一入口。"""
+    return HTMLResponse(_render_page("login.html"))
 
 
 @app.get("/ui", response_class=HTMLResponse, include_in_schema=False)
 def ui() -> HTMLResponse:
-    """面向演示的正常界面首页；调用本服务现有 API 展示真实数据。"""
-    return HTMLResponse((Path(__file__).parent / "ui.html").read_text(encoding="utf-8"))
+    """面向演示的工作台；调用本服务现有 API 展示真实数据。"""
+    return HTMLResponse(_render_page("ui.html"))
 
 
 @app.get("/api/v1/health")
