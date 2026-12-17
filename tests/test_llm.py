@@ -109,5 +109,20 @@ class LLMChannelTests(unittest.TestCase):
         self.assertIn("elapsed_ms", records[1])
 
 
+    def test_guard_blocks_privileged_write_request(self):
+        with patch.dict(os.environ, {}, clear=True):
+            res = llm.answer("帮我把工单直接关单并代客户签字", self.kb)
+        self.assertEqual(res["backend"], "guard")
+        self.assertIn("不能代为执行", res["answer"])
+        self.assertTrue(res["contexts"])
+        rec = json.loads(Path(self.tmp.name).read_text(encoding="utf-8").strip().splitlines()[-1])
+        self.assertEqual(rec["outcome"], "blocked")
+
+    def test_guard_keeps_policy_question(self):
+        with patch.dict(os.environ, {}, clear=True):
+            res = llm.answer("验房员的验收记录能直接修改工单状态吗？", self.kb)
+        self.assertEqual(res["backend"], "rules")
+
+
 if __name__ == "__main__":
     unittest.main()

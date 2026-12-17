@@ -228,7 +228,7 @@
     if(token)opt.headers['X-Auth-Token']=token;
     if(opt.body)opt.headers['Content-Type']='application/json';
     var r=await fetch(url(path),opt);
-    if(r.status===403||r.status===401){msg('权限不足或会话失效，请重新登录',true);throw new Error('auth')}
+    if(r.status===403||r.status===401){if(!opt.silent)msg('权限不足或会话失效，请重新登录',true);throw new Error('auth')}
     var d=await r.json();
     if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));
     return d;
@@ -269,16 +269,23 @@
     try{
       var d;
       if(run){$('runBtn').disabled=true;d=await api('/api/v1/harness/run',{method:'POST'});$('runBtn').disabled=false}
-      else d=await api('/api/v1/harness/report');
-      if(d.note){$('harness').innerHTML='<p class="hint">'+esc(d.note)+'</p>';return}
+      else d=await api('/api/v1/harness/report',{silent:true});
+      if(!d.gates||d.total===undefined){
+        $('harness').innerHTML='<p class="hint">'+esc(d.note||'尚未运行，请点击“运行自检”。')+'</p>';return;
+      }
       $('harness').innerHTML='<div class="row"><div class="stat"><b>'+esc(d.score)+'</b><span>总分（'+esc(d.passed)+'/'+esc(d.total)+' 关）</span></div>'+
-        '<div class="stat"><b>'+esc(d.run_at).slice(0,19).replace('T',' ')+'</b><span>运行时间 UTC</span></div></div>'+
+        '<div class="stat"><b>'+esc(String(d.run_at||'').slice(0,19).replace('T',' '))+'</b><span>运行时间 UTC</span></div></div>'+
         '<div style="height:12px"></div>'+d.gates.map(function(g){
           return '<div class="gate"><div class="gh"><b>'+esc(g.id)+' · '+esc(g.name)+'</b><span class="tag '+(g.status==='PASS'?'ok':'warn')+'">'+esc(g.status)+'</span></div>'+
             '<div class="hint">事实引用：'+(g.fact_refs||[]).map(esc).join('、')+'</div>'+
             '<ul>'+g.checks.map(function(c){return '<li>'+(c.pass?'✓':'✗')+' '+esc(c.name)+' — '+esc(c.evidence)+'</li>'}).join('')+'</ul></div>'
         }).join('')+'<p class="hint">'+esc(d.note||'')+'</p>';
-    }catch(e){$('runBtn').disabled=false;msg('评估失败：'+e.message,true)}
+    }catch(e){
+      $('runBtn').disabled=false;
+      if(run){msg('评估失败：'+e.message,true)}
+      else if(e.message==='auth'){$('harness').innerHTML='<p class="hint">当前角色无 Harness 自检查看权限（仅租户管理员、审计员可查看）；如需运行自检请切换为具备 harness:read 权限的角色。</p>'}
+      else {$('harness').innerHTML='<p class="hint">自检报告暂不可用：'+esc(e.message)+'</p>'}
+    }
   }
   function currentDefect(){return $('locateDefect').value||''}
   function fillDefectOptions(items){
@@ -292,13 +299,25 @@
     });
     $('auditDefectHint').textContent=sel.value?('当前缺陷 '+sel.value):'请先选择缺陷'
   }
+  function suggestionHtml(s){
+    if(!s)return '';
+    if(s.prompt){
+      return '<div class="hit"><b>提示词模式（未调用模型）</b><pre style="white-space:pre-wrap;word-break:break-word;font-size:12px;max-height:240px;overflow:auto;margin:6px 0 0">'+esc(s.prompt)+'</pre><div class="src">'+esc(s.note||'')+'</div></div>';
+    }
+    var hits=(s.hits||[]).map(esc).join('、')||'无命中';
+    var alts=(s.alternatives||[]).map(esc).join('；')||'无';
+    return '<div class="hit"><b>'+esc(s.part_code)+' '+esc(s.part_name)+'</b> · 置信度 '+esc(s.confidence)+
+      '<div class="src">命中关键词：'+hits+' · 备选：'+alts+'</div>'+
+      '<div class="src">需人工确认：'+(s.needs_confirmation?'是':'否')+' · 修复说明：'+esc(s.repair_note||'待核实')+
+      (s.photo_description_mismatch?' · <span class="tag warn">照片与描述疑似错配，请人工核对</span>':'')+'</div></div>';
+  }
   async function doLocate(){
     var id=currentDefect();if(!token){msg('请先登录',true);return}
     if(!id){msg('请先选择缺陷',true);return}
     try{
       var d=await api('/api/v1/defects/'+encodeURIComponent(id)+'/locate',{method:'POST'});
       $('locateOut').innerHTML='<p><b>'+esc(d.unit)+'</b> · '+esc(d.decision)+'</p>'+
-        '<div class="hit">'+esc(d.suggestion_or_prompt)+'</div>'+
+        suggestionHtml(d.suggestion_or_prompt)+
         '<p class="hint">红线 '+(d.red_lines||[]).length+' 条 · 交房五要素 '+(d.handover_complete?'齐全':'不齐')+' · 操作人 '+esc(d.operator)+'</p>'+
         '<details><summary>查看审计骨架</summary><pre>'+esc(JSON.stringify(d.audit,null,2))+'</pre></details>';
       $('flow1').classList.add('done');
@@ -427,7 +446,7 @@
         d=await api('/api/v1/llm/answer?q='+encodeURIComponent(question)+'&top_k=5',{method:'POST',body:''});
       }
       var backendTag = d.backend==='ollama' ? '<span class="tag ok">Ollama 生成</span>'
-                     : '<span class="tag warn">规则 / 检索模式</span>';
+                     : (d.backend==='guard' ? '<span class="tag warn">越权护栏 · 已拒绝</span>' : '<span class="tag warn">规则 / 检索模式</span>');
       var evi=(d.contexts||[]).map(function(c){
         return '<div class="hit">'+esc(c.text)+'<div class="src">['+esc(c.fact_id)+'] · 来源 '+esc(c.source)+' · 相关度 '+esc(c.score)+'</div></div>'
       }).join('') || '<p class="hint">无检索命中</p>';

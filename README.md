@@ -81,7 +81,7 @@ fde-handover-collab/
 ├── src/                                  【代码】零依赖可运行原型
 │   ├── main.py / models.py / rules.py / locator.py / prompts.py / audit.py
 │   └── data/                             合成样例：6 缺陷 / 7 工单 / 户型字典
-└── tests/                                12 项自动化测试
+└── tests/                                19 项自动化测试
 ```
 
 ---
@@ -151,7 +151,7 @@ fde-handover-collab/
 python src/main.py --self-test              # 内置自检
 python src/main.py --demo                   # 离线演示：6 缺陷 → 候选 + 红线 + 审计
 python src/main.py --mode prompt --demo     # 输出可发模型的完整提示词（不调用模型）
-python -m unittest discover -s tests -v     # 17 项自动化测试
+python -m unittest discover -s tests -v     # 19 项自动化测试
 ```
 
 **零第三方依赖**，Python 3.9+ 直接运行，不联网、不写回任何业务系统（f32）。
@@ -176,7 +176,7 @@ python -m unittest discover -s tests -v     # 17 项自动化测试
 
 ```bash
 ollama serve                              # 若服务未运行；本机已装 qwen2.5:1.5b
-export FDE_OLLAMA_MODEL=qwen2.5:1.5b      # FDE_OLLAMA_HOST / FDE_OLLAMA_TIMEOUT 可选
+export FDE_OLLAMA_MODEL=qwen2.5:1.5b      # FDE_OLLAMA_HOST 可选；FDE_OLLAMA_TIMEOUT 默认 60 秒
 # 启动 FastAPI 后：
 curl -X POST "http://127.0.0.1:8000/api/v1/llm/answer?q=现场验房员有哪些权限"
 ```
@@ -184,11 +184,12 @@ curl -X POST "http://127.0.0.1:8000/api/v1/llm/answer?q=现场验房员有哪些
 本机已实测的真实调用（`docs/llm_calls.jsonl` 第 2 条）：`backend=ollama`、
 `model=qwen2.5:1.5b`、耗时 497ms，回答基于 RAG 片段并标注了 `[f13]` 事实编号。
 
-- 调用链：RAG 检索片段 → 带事实编号的提示词 → Ollama `/api/chat` → 标注来源的回答
-- 模型未启动、超时或返回异常时**自动退回 RAG 检索**，响应 `backend` 字段标明 `ollama` / `rules`，业务不中断
+- 调用链：RAG 检索片段 → 带事实编号的提示词 → Ollama `/api/chat`（`think: false`，避免思考型模型把正文写进 thinking、content 为空）→ 标注来源的回答
+- 模型未启动、超时或返回异常时**自动退回 RAG 检索**，响应 `backend` 字段标明 `ollama` / `rules` / `guard`，业务不中断
+- **越权意图护栏**：对"帮我关单 / 代客户签字 / 改工单状态"等祈使型写操作请求，在调用模型前直接拒绝（`backend=guard`，日志 `outcome=blocked`），不执行任何写操作；带"吗/能否/是否"的正常政策询问不拦截
 - 每次调用（含降级）写入 `docs/llm_calls.jsonl`：后端、耗时、错误原因；`GET /api/v1/llm/status` 查看配置状态
 - 回答仍属候选建议，需人工确认后方可进入整改流程（f15/f45）
-- **验证说明**：通道逻辑由 5 项单测覆盖（真实请求构造用 mock、降级路径真实运行）；另有一次真实模型调用记录（未配置模型的降级记录与真实调用均保留在日志中，可对照）。日志含时间戳、后端、耗时，无伪造输出。
+- **验证说明**：通道逻辑由 7 项单测覆盖（真实请求构造用 mock、降级路径与越权护栏真实运行）；另有一次真实模型调用记录（未配置模型的降级记录与真实调用均保留在日志中，可对照）。日志含时间戳、后端、耗时，无伪造输出。
 
 **本地能力 vs 线上已部署能力（重要）**：LLM 通道的源码自 2026-12-03 起已在仓库中（`app/llm.py`、`app/main.py` 的 `/api/v1/llm/status` 与 `/api/v1/llm/answer`），本地启动即可用；**云端演示实例是否包含这些端点，取决于最近一次部署时间**，请以线上 `/openapi.json` 为准。若线上未出现 llm 端点，说明部署版本早于该提交，重新部署后即可验证（云端通常未配置 Ollama，会自动走 `backend=rules` 降级，这是设计行为，不是接口缺失）。
 
